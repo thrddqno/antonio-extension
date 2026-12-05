@@ -166,9 +166,13 @@ function getChromeStorage(): chrome.storage.StorageArea | null {
 
 let pendingWrite: Promise<void> = Promise.resolve();
 
-function enqueueWrite(task: () => Promise<void>): Promise<void> {
-  pendingWrite = pendingWrite.then(task, task);
-  return pendingWrite;
+function enqueueWrite<Result>(task: () => Promise<Result>): Promise<Result> {
+  const write = pendingWrite.then(() => {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    return locks ? locks.request(STORAGE_KEY, task) : task();
+  });
+  pendingWrite = write.then(() => undefined, () => undefined);
+  return write;
 }
 
 export interface LoadResult {
@@ -215,5 +219,23 @@ export async function saveState(state: NewTabState, { skipIfFuture = false } = {
     }
 
     await storage.set({ [STORAGE_KEY]: normalizeState(state) });
+  });
+}
+
+export function updateStoredState(update: (current: NewTabState) => NewTabState): Promise<NewTabState> {
+  const storage = getChromeStorage();
+  if (!storage) {
+    return Promise.reject(new Error('Pin storage is unavailable.'));
+  }
+
+  return enqueueWrite(async () => {
+    const result = await storage.get(STORAGE_KEY);
+    const raw = result[STORAGE_KEY];
+    if (hasFutureVersion(raw)) {
+      throw new Error('Update New Tab before importing pins.');
+    }
+    const next = normalizeState(update(normalizeState(raw)));
+    await storage.set({ [STORAGE_KEY]: next });
+    return next;
   });
 }

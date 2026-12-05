@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "New Tab",
   "description": "A minimalist Omarchy-inspired browser start page.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "chrome_url_overrides": {
     "newtab": "index.html"
   },

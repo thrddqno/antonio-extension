@@ -2,12 +2,16 @@ import { type ChangeEvent, type Dispatch, type SetStateAction, useEffect, useEff
 import { parseColorsToml } from '../../theme/colorsToml';
 import { FONT_OPTIONS, normalizeCustomFont, type FontOption } from '../../theme/theme';
 import type { NewTabState } from '../../types/state';
+import type { PinBackup, PinImportMode } from '../../storage/pinBackup';
+import { PinBackupSettings } from './PinBackupSettings';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
   state: NewTabState;
+  isHydrated: boolean;
   onClose: () => void;
   onChange: Dispatch<SetStateAction<NewTabState>>;
+  onImportPins: (backup: PinBackup, mode: PinImportMode) => Promise<void>;
 }
 
 const FONT_LABELS: Record<FontOption, string> = {
@@ -20,12 +24,15 @@ const FONT_LABELS: Record<FontOption, string> = {
 
 const controlClass = 'mt-2 w-full rounded-[4px] border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[var(--foreground)]';
 
-export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDrawerProps) {
+export function SettingsDrawer({ isOpen, state, isHydrated, onClose, onChange, onImportPins }: SettingsDrawerProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [isSavingPins, setIsSavingPins] = useState(false);
   const preferences = state.preferences;
-  const closeSettings = useEffectEvent(onClose);
+  const closeSettings = useEffectEvent(() => {
+    if (!isSavingPins) onClose();
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -42,7 +49,8 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
       if (event.key !== 'Tab' || !drawerRef.current) {
         return;
       }
-      const focusable = [...drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      const focusable = [...drawerRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.closest('[inert]'));
       const first = focusable[0];
       const last = focusable.at(-1);
       if (first && last && event.shiftKey && document.activeElement === first) {
@@ -66,6 +74,15 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
 
   function updatePreferences(next: Partial<NewTabState['preferences']>) {
     onChange((current) => ({ ...current, preferences: { ...current.preferences, ...next } }));
+  }
+
+  async function importPins(backup: PinBackup, mode: PinImportMode) {
+    setIsSavingPins(true);
+    try {
+      await onImportPins(backup, mode);
+    } finally {
+      setIsSavingPins(false);
+    }
   }
 
   async function importTheme(event: ChangeEvent<HTMLInputElement>) {
@@ -95,11 +112,11 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
     <aside ref={drawerRef} className="fixed inset-y-0 right-0 z-30 w-full max-w-md overflow-y-auto border-l border-[var(--border)] bg-[var(--background)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-sm sm:p-6 sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div className="mb-6 flex items-center justify-between gap-4 border-b border-[var(--border)] pb-3 sm:mb-9">
         <h2 id="settings-title" className="text-xs uppercase tracking-[0.32em] text-[var(--foreground-strong)]">Settings</h2>
-        <button ref={closeRef} className="control-target px-2 text-[var(--muted)] transition-colors duration-150 hover:text-[var(--foreground-strong)]" type="button" onClick={onClose}>close</button>
+        <button ref={closeRef} className="control-target px-2 text-[var(--muted)] transition-colors duration-150 hover:text-[var(--foreground-strong)]" type="button" disabled={isSavingPins} onClick={onClose}>close</button>
       </div>
 
       <div className="space-y-8 sm:space-y-10">
-        <section>
+        <section inert={isSavingPins || undefined}>
           <h3 className="mb-4 border-b border-[var(--border)] pb-2 text-xs uppercase tracking-[0.24em] text-[var(--muted)]">Appearance</h3>
           <div className="space-y-5">
             <div>
@@ -126,7 +143,7 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
               <label className="control-target inline-flex cursor-pointer items-center px-2 text-[var(--foreground)] transition-colors duration-150 hover:text-[var(--foreground-strong)]">
                 import colors.toml
-                <input className="sr-only" type="file" accept=".toml,text/plain,application/toml" onChange={importTheme} />
+                <input id="theme-file" className="sr-only" type="file" accept=".toml,text/plain,application/toml" onChange={importTheme} />
               </label>
               <button className="control-target px-2 text-[var(--muted)] hover:text-[var(--foreground-strong)]" type="button" onClick={() => {
                 updatePreferences({ importedTheme: null });
@@ -137,7 +154,7 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
           </div>
         </section>
 
-        <section>
+        <section inert={isSavingPins || undefined}>
           <h3 className="mb-4 border-b border-[var(--border)] pb-2 text-xs uppercase tracking-[0.24em] text-[var(--muted)]">Layout</h3>
           <label className="flex items-center gap-3 text-[var(--foreground)]" htmlFor="lock-default">
             <input id="lock-default" type="checkbox" checked={preferences.lockLayoutByDefault} onChange={(event) => updatePreferences({ lockLayoutByDefault: event.target.checked })} />
@@ -145,6 +162,7 @@ export function SettingsDrawer({ isOpen, state, onClose, onChange }: SettingsDra
           </label>
           <p className="mt-3 text-xs text-[var(--subtle)]">This is the same global lock used by the bottom dock.</p>
         </section>
+        <PinBackupSettings current={state} isReady={isHydrated} isSaving={isSavingPins} onImport={importPins} />
       </div>
     </aside>
   );

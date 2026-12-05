@@ -3,7 +3,8 @@ import { ClockHeader } from '../features/clock/ClockHeader';
 import { PinSections } from '../features/pins/PinSections';
 import { SettingsDrawer } from '../features/settings/SettingsDrawer';
 import { createDefaultState } from '../storage/defaultState';
-import { loadState, saveState } from '../storage/stateStorage';
+import { applyPinBackup, type PinBackup, type PinImportMode } from '../storage/pinBackup';
+import { loadState, saveState, updateStoredState } from '../storage/stateStorage';
 import { UNCATEGORIZED_GROUP_ID, type Group, type NewTabState, type Pin } from '../types/state';
 import { ensureFavicon } from '../utils/favicon';
 import { createId } from '../utils/ids';
@@ -32,6 +33,7 @@ export function App() {
   const [state, setState] = useState<NewTabState>(() => createDefaultState());
   const [isHydrated, setIsHydrated] = useState(false);
   const [isFutureVersion, setIsFutureVersion] = useState(false);
+  const savedImport = useRef<NewTabState | null>(null);
   const [dialogMode, setDialogMode] = useState<DialogMode>(null);
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -71,12 +73,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!isHydrated) {
+    if (!isHydrated || state === savedImport.current) {
       return;
     }
 
     saveState(state, { skipIfFuture: isFutureVersion }).catch(() => undefined);
   }, [isHydrated, isFutureVersion, state]);
+
+  async function importPins(backup: PinBackup, mode: PinImportMode) {
+    const next = await updateStoredState((current) => applyPinBackup(current, backup, mode));
+    savedImport.current = next;
+    setState(next);
+  }
 
   function openNewPin(categoryId = state.groups[0]?.id ?? UNCATEGORIZED_GROUP_ID) {
     setDialogReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -335,7 +343,7 @@ export function App() {
         />
       </div>
 
-      <SettingsDrawer isOpen={isSettingsOpen} state={state} onClose={() => setIsSettingsOpen(false)} onChange={setState} />
+      <SettingsDrawer isOpen={isSettingsOpen} state={state} isHydrated={isHydrated} onClose={() => setIsSettingsOpen(false)} onChange={setState} onImportPins={importPins} />
 
       {dialogMode === 'pin' ? (
         <PinDialog

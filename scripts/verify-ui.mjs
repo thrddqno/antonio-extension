@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -298,7 +298,7 @@ color14 = "#88aa99"
 color15 = "#d0d0d0"
 extra_key = "ignored"
 `;
-  const themeFile = page.locator('input[type="file"]');
+  const themeFile = page.locator('#theme-file');
   await themeFile.setInputFiles({ name: 'colors.toml', mimeType: 'application/toml', buffer: Buffer.from(importedToml) });
   await page.getByText('theme imported').waitFor();
   assert(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--background').trim() === '#101820'), 'Imported background token was not applied.');
@@ -553,6 +553,73 @@ extra_key = "ignored"
   assert((await page.getByText('UNCATEGORIZED').count()) === 0, 'Malformed state recovery rendered an uncategorized heading.');
   await page.getByRole('heading', { name: 'Pins', exact: true }).waitFor();
   await page.getByText('no pins yet').waitFor();
+
+  await page.getByRole('button', { name: 'settings' }).click();
+  const backupFile = page.locator('#pin-backup-file');
+  const emptyBackup = { format: 'new-tab-pins', version: 1, groups: [], pins: [] };
+  const backup = {
+    ...emptyBackup,
+    groups: [{ id: 'second', name: 'second', order: 2 }, { id: 'first', name: 'first', order: 1 }],
+    pins: [
+      { id: 'later', label: 'later', url: 'https://later.test/', categoryId: 'first', order: 1 },
+      { id: 'earlier', label: 'earlier', url: 'https://earlier.test/', categoryId: 'first', order: 0 },
+      { id: 'other', label: 'other', url: 'https://other.test/', categoryId: 'uncategorized', order: 0 },
+    ],
+  };
+  const pickBackup = (payload) => backupFile.setInputFiles({
+    name: 'pins.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)),
+  });
+  await pickBackup({ ...backup, version: 2 });
+  await page.getByRole('alert').filter({ hasText: 'unsupported' }).waitFor();
+  await pickBackup(backup);
+  await page.getByText('Backup contains 3 pins and 2 groups.').waitFor();
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByText('Pin backup merged.').waitFor();
+  await pickBackup(backup);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByText('Pin backup merged.').waitFor();
+  assert(await page.locator('[data-pin-id]').count() === 3, 'Repeated merge duplicated pins.');
+  assert(await page.locator('[data-group-id]').evaluateAll((elements) => elements.map((element) => element.dataset.groupId).join()) === 'first,second', 'Merge did not preserve backup group order.');
+  assert((await pinLabels(page.locator('[data-pin-category="first"]'))).join() === 'earlier,later', 'Merge did not preserve backup pin order.');
+
+  const downloadPending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export pins' }).click();
+  const download = await downloadPending;
+  assert(/^new-tab-pins-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), 'Pin backup filename is missing a date.');
+  const downloadPath = await download.path();
+  const exported = JSON.parse(readFileSync(downloadPath, 'utf8'));
+  assert(exported.pins.length === 3 && exported.groups.length === 3 && !('preferences' in exported), 'Pin backup did not contain just pins and groups.');
+  await pickBackup(emptyBackup);
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.getByText('Replace your current 3 pins and 2 groups with this backup containing 0 pins and 0 groups?').waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert(await page.locator('[data-pin-id]').count() === 3, 'Cancel changed current pins.');
+
+  await pickBackup(emptyBackup);
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.evaluate(() => {
+    const storage = chrome.storage.local;
+    const originalSet = storage.set;
+    storage.set = () => {
+      storage.set = originalSet;
+      return Promise.reject(new Error('Simulated storage failure'));
+    };
+  });
+  await page.getByRole('button', { name: 'Confirm replace' }).click();
+  await page.getByRole('alert').filter({ hasText: 'Could not save the pin backup' }).waitFor();
+  assert(await page.locator('[data-pin-id]').count() === 3, 'Failed replace changed current pins.');
+  await page.getByRole('button', { name: 'Confirm replace' }).click();
+  await page.getByText('Pin backup restored.').waitFor();
+  await page.getByText('no pins yet').waitFor();
+
+  await backupFile.setInputFiles(downloadPath);
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm replace' }).click();
+  await page.getByText('Pin backup restored.').waitFor();
+  await page.reload();
+  await page.locator('[data-pin-id]').first().waitFor();
+  assert(await page.locator('[data-pin-id]').count() === 3, 'Imported pins did not survive reload.');
+  assert((await pinLabels(page.locator('[data-pin-category="first"]'))).join() === 'earlier,later', 'Replacement did not preserve exported order.');
 
   await context.close();
 } finally {
