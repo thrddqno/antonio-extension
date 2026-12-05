@@ -1,0 +1,117 @@
+name: Auto-release Chrome extension
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - package.json
+  workflow_dispatch:
+
+concurrency:
+  group: auto-release-extension
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' package.json)
+          manifest_version=$(jq -er '.version' public/manifest.json)
+          if [[ "$version" != "$manifest_version" ]]; then
+            echo "::error::The package and extension manifest versions must match."
+            exit 1
+          fi
+
+          tag="v$version"
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name')
+          if grep -Fxq -- "$tag" <<< "$releases"; then
+            echo "$tag is already published."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Validate and build extension
+        if: steps.version.outputs.tag != ''
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+          npm run test:extension
+
+      - name: Package extension files
+        if: steps.version.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        working-directory: dist
+        run: zip -r "$GITHUB_WORKSPACE/new-tab-extension-$RELEASE_TAG.zip" .
+
+      - name: Upload release package
+        if: steps.version.outputs.tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: new-tab-extension-${{ steps.version.outputs.tag }}.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download release package
+        uses: actions/download-artifact@v4
+        with:
+          name: release-package
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name')
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$releases"; then
+            echo "$RELEASE_TAG is already published."
+            exit 0
+          fi
+
+          tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq '.[] | .ref')
+          if grep -Fxq -- "refs/tags/$RELEASE_TAG" <<< "$tag_ref"; then
+            tagged_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
+            if [[ "$tagged_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::$RELEASE_TAG already points to a different commit."
+              exit 1
+            fi
+          fi
+
+          gh release create "$RELEASE_TAG" "new-tab-extension-$RELEASE_TAG.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "New Tab $RELEASE_TAG" --generate-notes
