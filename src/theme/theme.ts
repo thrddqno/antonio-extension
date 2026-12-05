@@ -56,10 +56,12 @@ export type FontOption = (typeof FONT_OPTIONS)[number];
 
 const FONT_STACKS: Record<Exclude<FontOption, 'custom'>, string> = {
   system: 'ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace',
-  jetbrains: '"JetBrains Mono", ui-monospace, monospace',
-  cascadia: '"Cascadia Mono", ui-monospace, monospace',
-  'ibm-plex': '"IBM Plex Mono", ui-monospace, monospace',
+  jetbrains: '"JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", ui-monospace, monospace',
+  cascadia: '"Cascadia Mono", "Cascadia Code", "CaskaydiaMono Nerd Font", "CaskaydiaCove Nerd Font", ui-monospace, monospace',
+  'ibm-plex': '"IBM Plex Mono", "BlexMono Nerd Font", ui-monospace, monospace',
 };
+
+const MAX_CUSTOM_FONT_LENGTH = 160;
 
 export function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
@@ -85,9 +87,13 @@ export function normalizeCustomFont(value: unknown): string {
   if (typeof value !== 'string') {
     return '';
   }
-  const font = value.trim().slice(0, 160);
+  const font = value.trim().slice(0, MAX_CUSTOM_FONT_LENGTH);
   const hasUnsafeCharacter = [...font].some((character) => ';{}'.includes(character) || character.charCodeAt(0) < 32);
   return hasUnsafeCharacter ? '' : font;
+}
+
+export function limitCustomFontInput(value: string): string {
+  return value.slice(0, MAX_CUSTOM_FONT_LENGTH);
 }
 
 export function fontFamily(option: FontOption, customFont: string): string {

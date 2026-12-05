@@ -270,8 +270,11 @@ try {
   assert((await page.getByRole('heading', { name: 'Weather' }).count()) === 0, 'Weather settings are still visible.');
   assert((await page.getByRole('heading', { name: 'Search' }).count()) === 0, 'Search settings are still visible.');
 
+  await page.getByLabel('font', { exact: true }).selectOption('jetbrains');
+  assert(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--font-family').includes('JetBrainsMono Nerd Font')), 'JetBrains font aliases were not applied.');
   await page.getByLabel('font', { exact: true }).selectOption('custom');
-  await page.getByLabel('custom font-family').fill('Definitely Missing Mono');
+  await page.getByLabel('custom font-family').pressSequentially('Definitely Missing Mono');
+  assert((await page.getByLabel('custom font-family').inputValue()) === 'Definitely Missing Mono', 'Custom font input lost spaces while typing.');
 
   const importedToml = `
 accent = "#445566"

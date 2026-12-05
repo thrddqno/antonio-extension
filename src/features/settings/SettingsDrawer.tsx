@@ -1,6 +1,6 @@
 import { type ChangeEvent, type Dispatch, type SetStateAction, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { parseColorsToml } from '../../theme/colorsToml';
-import { FONT_OPTIONS, normalizeCustomFont, type FontOption } from '../../theme/theme';
+import { FONT_OPTIONS, limitCustomFontInput, type FontOption } from '../../theme/theme';
 import type { NewTabState } from '../../types/state';
 import type { PinBackup, PinImportMode } from '../../storage/pinBackup';
 import { PinBackupSettings } from './PinBackupSettings';
@@ -135,9 +135,10 @@ export function SettingsDrawer({ isOpen, state, isHydrated, onClose, onChange, o
                   aria-label="custom font-family"
                   value={preferences.customFont}
                   placeholder="e.g. Iosevka"
-                  onChange={(event) => updatePreferences({ customFont: normalizeCustomFont(event.target.value) })}
+                  onChange={(event) => updatePreferences({ customFont: limitCustomFontInput(event.target.value) })}
                 />
               ) : null}
+              <p className="mt-2 text-xs text-[var(--subtle)]">Fonts must be installed on this device.</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
